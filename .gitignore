@@ -1,0 +1,11 @@
+/dist/
+/trash/
+AGENTS.md
+*.o
+*.res
+*.dll
+*.exe
+*.log
+*.log.old
+tekken_netfix.ini
+.directory
