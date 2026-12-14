@@ -1,0 +1,116 @@
+name: Build & Release
+
+on:
+  push:
+    branches:
+      - main
+    tags:
+      - "v*"
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install MinGW-w64 toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            gcc-mingw-w64-x86-64-win32 \
+            binutils-mingw-w64-x86-64 \
+            zip
+
+      - name: Build and run unit tests
+        run: ./build.sh
+
+      - name: Verify DLL hygiene (imports, exports, version resource)
+        run: |
+          set -euo pipefail
+          DLL="dist/dinput8.dll"
+
+          IMPORTS="$(x86_64-w64-mingw32-objdump -p "${DLL}" | awk '/DLL Name:/ {print $3}' | LC_ALL=C sort)"
+          EXPECTED=$'KERNEL32.dll\nWS2_32.dll\nmsvcrt.dll'
+          if [ "${IMPORTS}" != "${EXPECTED}" ]; then
+            echo "ERROR: unexpected DLL imports:" >&2
+            printf '%s\n' "${IMPORTS}" >&2
+            exit 1
+          fi
+
+          x86_64-w64-mingw32-objdump -h "${DLL}" | grep -q '\.rsrc'
+
+          for sym in DirectInput8Create DllCanUnloadNow DllGetClassObject DllRegisterServer DllUnregisterServer; do
+            x86_64-w64-mingw32-objdump -p "${DLL}" | grep -q "${sym}"
+          done
+
+          echo "DLL hygiene check passed."
+
+      - name: Package artifacts and SHA-256 checksums
+        run: |
+          set -euo pipefail
+          VERSION="${GITHUB_REF_NAME}"
+          if [[ "${GITHUB_REF}" != refs/tags/* ]]; then
+            VERSION="dev-${GITHUB_SHA::7}"
+          fi
+
+          mkdir -p release-out
+          cp dist/dinput8.dll release-out/dinput8.dll
+
+          ZIP_NAME="tekken8-netfix-${VERSION}-win64.zip"
+          zip -j "release-out/${ZIP_NAME}" dist/dinput8.dll README.md LICENSE
+
+          (
+            cd release-out
+            sha256sum dinput8.dll "${ZIP_NAME}" > SHA256SUMS.txt
+          )
+
+          echo "--- SHA256SUMS.txt ---"
+          cat release-out/SHA256SUMS.txt
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: tekken8-netfix-win64
+          path: release-out/*
+          if-no-files-found: error
+
+  release:
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: tekken8-netfix-win64
+          path: release-out
+
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          TAG="${GITHUB_REF_NAME}"
+          CHECKSUMS="$(cat release-out/SHA256SUMS.txt)"
+          NOTES=$(cat <<EOF
+          Standalone Win64 \`dinput8.dll\` build for **TEKKEN 8** (Windows & Linux/Steam Proton).
+
+          See \`README.md\` for install, configuration, and uninstall instructions.
+
+          ### SHA-256 Checksums
+          \`\`\`text
+          ${CHECKSUMS}
+          \`\`\`
+          EOF
+          )
+          gh release create "${TAG}" release-out/* \
+            --title "tekken8-netfix ${TAG}" \
+            --notes "${NOTES}"
