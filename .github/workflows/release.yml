@@ -17,7 +17,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Install MinGW-w64 toolchain
         run: |
@@ -74,7 +74,7 @@ jobs:
           cat release-out/SHA256SUMS.txt
 
       - name: Upload build artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: tekken8-netfix-win64
           path: release-out/*
@@ -88,7 +88,7 @@ jobs:
       contents: write
     steps:
       - name: Download build artifacts
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: tekken8-netfix-win64
           path: release-out
@@ -112,5 +112,6 @@ jobs:
           EOF
           )
           gh release create "${TAG}" release-out/* \
+            --repo "${GITHUB_REPOSITORY}" \
             --title "tekken8-netfix ${TAG}" \
             --notes "${NOTES}"
